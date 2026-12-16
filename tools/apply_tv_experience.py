@@ -15,8 +15,13 @@ def apply(app):
     replace('src/screens/Home.tsx',
         '\tconst [late, setLate] = useState(false);   // the rows below the first are drawn a moment after launch\n\tuseEffect(() => { const id = window.setTimeout(() => setLate(true), 3500); return () => window.clearTimeout(id); }, []);',
         '// Prepare lower-row images before navigation, rather than mounting on the first key.\n\tconst [late, setLate] = useState(true);')
-    replace('src/app.tsx','\t\t\t\tsetApps(list);','\t\t\t\tsetApps(list);\n\t\t\t\trequestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event("lumen-apps-ready"))));')
-    replace('src/app.tsx',".catch(() => showToast('Could not read the app list', 'error'));", ".catch(() => { showToast('Could not read the app list', 'error'); window.dispatchEvent(new Event('lumen-apps-ready')); });")
+    replace('src/app.tsx', '\t\tlistApps(config.useHomebrew, config.showAllApps)', '''		const ready = () => {
+			const {wallpaper, videoWallpaper} = configRef.current;
+			window.dispatchEvent(new CustomEvent('lumen-apps-ready', {detail: {plain: wallpaper === 'none' && !videoWallpaper}}));
+		};
+		listApps(config.useHomebrew, config.showAllApps)''')
+    replace('src/app.tsx','\t\t\t\tsetApps(list);','\t\t\t\tsetApps(list);\n\t\t\t\trequestAnimationFrame(() => requestAnimationFrame(ready));')
+    replace('src/app.tsx',".catch(() => showToast('Could not read the app list', 'error'));", ".catch(() => { showToast('Could not read the app list', 'error'); ready(); });")
     replace('src/app.tsx',"Couldn't start the screensaver (it needs the Homebrew Channel)","Couldn't start the screensaver")
     p=app/'src/lib/system.ts';s=p.read_text()
     marker='/** Starts the TV\'s screensaver now'
