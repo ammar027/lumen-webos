@@ -1,25 +1,30 @@
 (function () {
   var root = document.documentElement;
   root.classList.add('lumen-starting');
-  var finished = false, appsReady = false, readyAt = 0;
+  var plain = false, readyAt, timer;
+  var fallback = setTimeout(show, 8000);
   function show() {
-    if (finished) return;
-    finished = true;
-    root.classList.remove('lumen-starting');
+    window.removeEventListener('lumen-apps-ready', onReady);
     clearInterval(timer);
+    clearTimeout(fallback);
+    root.classList.remove('lumen-starting');
   }
-  window.addEventListener('lumen-apps-ready', function () {
-    appsReady = true;
-    readyAt = Date.now();
-  });
-  var timer = setInterval(function () {
-    if (!appsReady) return;
-    var wallpaperReady = root.classList.contains('wp-image');
+  function check() {
+    var wallpaperReady = plain || root.classList.contains('wp-image');
     var video = document.getElementById('bgvideo');
     if (video && video.readyState >= 2) wallpaperReady = true;
+    if (Date.now() - readyAt >= 2000) return show();
+    if (!wallpaperReady) return;
     var images = document.querySelectorAll('.tile__image');
-    var iconsReady = Array.prototype.every.call(images, function (image) { return image.complete; });
-    if ((wallpaperReady && iconsReady) || Date.now() - readyAt >= 2000) show();
-  }, 100);
-  setTimeout(show, 8000);
+    if (Array.prototype.every.call(images, function (image) { return image.complete; })) show();
+  }
+  function onReady(event) {
+    window.removeEventListener('lumen-apps-ready', onReady);
+    plain = event.detail && event.detail.plain;
+    readyAt = Date.now();
+    // The tiles have mounted. Only pending images or video need another check.
+    timer = setInterval(check, 100);
+    check();
+  }
+  window.addEventListener('lumen-apps-ready', onReady);
 })();
