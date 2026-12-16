@@ -31,11 +31,29 @@ def patch_rows():
     # Keep one resting VNode per tile. The highlighted copy only lives for
     # the current render. Refreshed handlers see the latest menu and row state.
     edit('components/Row.tsx', [
-        ("import {LAYOUT}", "import {cloneElement} from 'preact';\nimport {useMemo, useRef} from 'preact/hooks';\nimport {LAYOUT}"),
+        ("import {LAYOUT}", "import {cloneElement, type RefObject} from 'preact';\n"
+         "import {useLayoutEffect, useMemo, useRef, useState} from 'preact/hooks';\nimport {LAYOUT}"),
+        ('interface Props {', '''export interface ActiveRow {
+	items: TileModel[];
+	refresh: () => void;
+}
+
+interface Props {'''),
+        ('\tselected: number;', '\tgetSelected: () => number;\n\tactiveRow: RefObject<ActiveRow>;'),
         ('\tcompact?: boolean;', '\tcompact?: boolean;\n\thighlight?: boolean;'),
-        ('emptyText, compact, hidden, rest,', 'emptyText, compact, highlight, hidden, rest,'),
+        ('selected, emptyText, compact, hidden, rest,', 'getSelected, activeRow, emptyText, compact, highlight, hidden, rest,'),
         ('--sel-x:${selX}px', '--sel-x:${highlight ? selX : 0}px'),
-        ('\tconst size = compact', '''	const handlers = useRef({onSelect, onActivate});
+        ('\tconst size = compact', '''	// Home owns the column. A horizontal move only needs to redraw this row,
+	// including the carousel offset, pointer handlers and Live Glass highlight.
+	const selected = getSelected();
+	const [, redraw] = useState(0);
+	useLayoutEffect(() => {
+		if (!focused || rest || hidden) return;
+		const handle = {items, refresh: () => redraw((n) => n + 1)};
+		activeRow.current = handle;
+		return () => { if (activeRow.current === handle) activeRow.current = null; };
+	}, [activeRow, focused, rest, hidden, items]);
+	const handlers = useRef({onSelect, onActivate});
 	handlers.current = {onSelect, onActivate};
 	const tiles = useMemo(() => items.map((item, i) => (
 		<Tile
@@ -72,12 +90,25 @@ def patch_rows():
 				dockHide='''),
     ])
     edit('screens/Home.tsx', [
+        ("import {Row} from '../components/Row';", "import {Row, type ActiveRow} from '../components/Row';"),
+        ('\tconst nav = useRef<Nav>', '\tconst activeRow = useRef<ActiveRow>(null);\n\tconst nav = useRef<Nav>'),
         ("import {Status} from '../components/Status';", "import type {ComponentChildren} from 'preact';"),
         ('\t/** the weather line shown under the date at the top of the time-pill menu */\n\tweatherText?: string;',
          '\tstatus: ComponentChildren;\n\tliveGlass: boolean;'),
         ('folders, weatherText, dockHide', 'folders, status, liveGlass, dockHide'),
         ('<Status weatherText={weatherText} showPeriod={showPeriod} />', '{status}'),
         ('\t\t\t\t\t\tkey={row.id}', '\t\t\t\t\t\tkey={row.id}\n\t\t\t\t\t\thighlight={liveGlass && i === 0}'),
+        ('selected={columnOf(row)}', 'activeRow={activeRow}\n\t\t\t\t\t\tgetSelected={() => columnOf(row)}'),
+        ('\tconst activateTop =', '''	const selectColumn = (row: HomeRow, col: number) => {
+		nav.current.columns[row.id] = col;
+		const active = activeRow.current;
+		if (active && active.items === row.items) active.refresh();
+		else render();
+	};
+
+	const activateTop ='''),
+        ('''n.mode = 'pointer'; n.engaged = true; n.zone = 'rows'; n.rowIndex = i; n.columns[row.id] = col; render();''',
+         '''n.mode = 'pointer'; n.engaged = true; n.zone = 'rows'; n.rowIndex = i; selectColumn(row, col);'''),
         ('''			case 'left': n.columns[row.id] = clamp(columnOf(row) - 1, 0, row.items.length - 1); break;
 			case 'right': n.columns[row.id] = clamp(columnOf(row) + 1, 0, row.items.length - 1); break;''',
          '''			case 'left':
@@ -85,8 +116,8 @@ def patch_rows():
 				const from = columnOf(row);
 				const to = clamp(from + (key === 'left' ? -1 : 1), 0, Math.max(0, row.items.length - 1));
 				if (from === to) return true;
-				n.columns[row.id] = to;
-				break;
+				selectColumn(row, to);
+				return true;
 			}'''),
     ])
 
@@ -168,7 +199,25 @@ export function useClock (): Date {
 		const id = window.setInterval(() => setNow(new Date()), TIMING.clockTickMs);
 		return () => window.clearInterval(id);
 	}, []);''',
-         '''/** Align ticks to the wall clock, including after a delayed callback or resume. */
+         '''// The status clock stays mounted across screens. Share its wall-clock
+// ticks with the calendar and automatic theme instead of polling separately.
+const hourListeners = new Set<(now: Date) => void>();
+let previousHour: number | undefined;
+
+export function watchHour (update: (now: Date) => void) {
+	hourListeners.add(update);
+	update(new Date());
+	return () => { hourListeners.delete(update); };
+}
+
+function notifyHour (now: Date) {
+	const hour = Math.floor((now.getTime() - now.getTimezoneOffset() * 60000) / 3600000);
+	if (previousHour === hour) return;
+	previousHour = hour;
+	hourListeners.forEach((update) => update(now));
+}
+
+/** Align ticks to the wall clock, including after a delayed callback or resume. */
 export function useClock (showSeconds: boolean): Date {
 	const [now, setNow] = useState(() => new Date());
 	const interval = showSeconds ? TIMING.clockTickMs : 60_000;
@@ -178,6 +227,7 @@ export function useClock (showSeconds: boolean): Date {
 			window.clearTimeout(timer);
 			if (document.hidden) return;
 			const current = new Date();
+			notifyHour(current);
 			const ms = current.getTime();
 			setNow((prev) => Math.floor(prev.getTime() / interval) === Math.floor(ms / interval) ? prev : current);
 			timer = window.setTimeout(refresh, interval - ms % interval);
@@ -189,6 +239,50 @@ export function useClock (showSeconds: boolean): Date {
 			document.removeEventListener('visibilitychange', refresh);
 		};
 	}, [interval]);'''),
+    ])
+
+    edit('components/Status.tsx', [
+        ("import {useEffect, useState} from 'preact/hooks';",
+         "import {useEffect, useMemo, useState} from 'preact/hooks';\nimport {watchHour} from '../hooks/useClock';"),
+        ('''	const [, bump] = useState(0);
+	const date = dateText();
+
+	useEffect(() => {
+		const tick = () => { if (!document.hidden) bump((n) => n + 1); };
+		const id = window.setInterval(tick, 30000);
+		document.addEventListener('visibilitychange', tick);
+		return () => { window.clearInterval(id); document.removeEventListener('visibilitychange', tick); };
+	}, []);''',
+         '''	const [day, setDay] = useState(() => new Date().toDateString());
+	useEffect(() => watchHour((now) => setDay(now.toDateString())), []);
+	const [date, fullDate] = useMemo(() => [dateText(), longDate()], [day, langLocale()]);'''),
+        ('{longDate()}', '{fullDate}'),
+    ])
+    edit('app.tsx', [
+        ("import {Status} from './components/Status';",
+         "import {Status} from './components/Status';\nimport {watchHour} from './hooks/useClock';"),
+        ('''		const apply = () => { const h = new Date().getHours(); document.documentElement.classList.toggle('night', config.wallpaperDim === 'always' || (config.wallpaperDim === 'night' && (h >= 19 || h < 6))); };
+		apply();
+		const id = window.setInterval(apply, 60000);
+		return () => { window.clearInterval(id); document.documentElement.classList.remove('night'); };
+	}, [config.wallpaperDim]);
+	useEffect(() => {
+		const apply = () => { const dark = isDark(config.darkMode); document.documentElement.classList.toggle('dark', dark); document.documentElement.classList.toggle('light', !dark); };
+		apply();
+		const id = window.setInterval(apply, 60000);
+		return () => window.clearInterval(id);
+	}, [config.darkMode]);''',
+         '''		const {wallpaperDim, darkMode} = config;
+		const apply = (now: Date) => {
+			const classes = document.documentElement.classList;
+			const dark = isDark(darkMode, now);
+			classes.toggle('night', wallpaperDim === 'always' || (wallpaperDim === 'night' && isDark('auto', now)));
+			classes.toggle('dark', dark);
+			classes.toggle('light', !dark);
+		};
+		if (wallpaperDim === 'night' || darkMode === 'auto') return watchHour(apply);
+		apply(new Date());
+	}, [config.wallpaperDim, config.darkMode]);'''),
     ])
 
     edit('hooks/useTimeFormat.ts', [

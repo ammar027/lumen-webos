@@ -19,3 +19,16 @@ See [Native Home selection](docs/native-home.md) for the test command and option
 Not in the pipeline on purpose: `apply_clearer_glass.py` (reverted), `apply_motion.py` and `apply_launchfx.py` (opening animations, laggy on the TV).
 `app-assets/` holds the files the scripts need that are not in the upstream repo (icon pack, wallpapers, system app icons, app icon and splash): copy them into `app/public/`.
 `tools/tv/` is what runs on the TV (Home-button/screensaver watcher, clock fix, extra blocked hosts); see the notes in each file.
+
+## Checking startup and remote navigation
+
+After building `app/dist/`, run these from the repository root. The browser tests use locally installed Chrome and synthetic input. They block network requests and work without a TV.
+
+```sh
+node tools/test/startup.test.cjs
+npm install --prefix tools --no-save --package-lock=false playwright
+node tools/test/icon-colors.cjs
+node tools/test/navigation.cjs
+```
+
+Both browser tests accept an optional path to another build's `dist/` for comparison. The navigation benchmark times JavaScript and DOM updates for 400 moves. It excludes painting and the physical remote. Timing varies by machine, so the tests assert behavior and operation counts without a speed threshold.

@@ -11,8 +11,9 @@ const appIds = ['youtube.leanback.v4', 'netflix', 'amazon', 'cdp-30', 'com.webos
 	'com.webos.app.discovery', 'com.webos.app.mediadiscovery', 'org.webosbrew.hbchannel'];
 const errors = [];
 
-async function open(browser, build, overrides = {}) {
+async function open(browser, build, overrides = {}, time) {
 	const page = await browser.newPage({viewport: {width: 1920, height: 1080}, timezoneId: 'UTC'});
+	if (time) await page.clock.install({time: new Date(time)});
 	page.setDefaultTimeout(6000);
 	page.on('pageerror', e => errors.push(e.message));
 	await page.route(/^https?:/, route => route.abort());
@@ -94,10 +95,19 @@ async function exercise(browser, liveGlass) {
 	assert.equal((await highlight(page)) !== first, liveGlass);
 	await page.keyboard.press('ArrowDown');
 	assert.equal(await focused(page), 'Homebrew');
+	await page.keyboard.press('ArrowLeft');
+	assert.equal(await focused(page), 'Media Player');
+	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowUp');
 	assert.equal(await focused(page), 'Netflix');
 	await page.locator('.row .tile').nth(2).hover();
 	assert.equal(await focused(page), 'Prime Video');
+	await page.keyboard.press('ArrowRight');
+	assert.equal(await focused(page), 'Plex');
+	await page.keyboard.press('ArrowDown');
+	assert.equal(await focused(page), 'Homebrew');
+	await page.keyboard.press('Escape');
+	assert.equal(await focused(page), 'Plex');
 
 	await page.locator('.topbar .pill').last().click();
 	const buttons = page.locator('.cc__circle');
@@ -132,16 +142,66 @@ async function exercise(browser, liveGlass) {
 	await page.close();
 }
 
+async function carousel(browser) {
+	const page = await open(browser, dist, {appIds: appIds.slice(0, 5), recentIds: appIds, showRecents: true});
+	const track = page.locator('.row').nth(1).locator('.row__track');
+	const offset = () => track.evaluate(el => el.style.transform);
+	await page.keyboard.press('ArrowRight');
+	await page.keyboard.press('ArrowDown');
+	const start = await offset();
+	for (let i = 1; i < appIds.length; i++) await page.keyboard.press('ArrowRight');
+	assert.equal(await focused(page), 'Homebrew');
+	assert.notEqual(await offset(), start);
+	await page.keyboard.press('ArrowUp');
+	assert.equal(await focused(page), 'Browser');
+	await page.keyboard.press('ArrowDown');
+	assert.equal(await focused(page), 'Browser');
+	for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft');
+	assert.equal(await offset(), start);
+	assert.equal(await focused(page), 'YouTube');
+	await page.close();
+}
+
+async function calendar(browser) {
+	const page = await open(browser, dist, {darkMode: 'auto', wallpaperDim: 'night'}, '2025-01-05T18:59:00Z');
+	await page.clock.pauseAt(new Date('2025-01-05T18:59:59Z'));
+	const night = () => page.evaluate(() => ['dark', 'night', 'light'].map(c => document.documentElement.classList.contains(c)));
+	const date = () => page.locator('.status__date--long').textContent();
+	const calls = await page.evaluate(() => window.dateCalls);
+	const today = await date();
+	assert.deepEqual(await night(), [false, false, true]);
+	await page.clock.fastForward(1000);
+	assert.deepEqual(await night(), [true, true, false]);
+	assert.equal(await page.evaluate(() => window.dateCalls), calls);
+	await page.clock.fastForward(5 * 3600000);
+	assert.notEqual(await date(), today);
+	assert.equal(await page.evaluate(() => window.dateCalls), calls + 2);
+
+	const hide = hidden => page.evaluate(value => {
+		Object.defineProperty(document, 'hidden', {configurable: true, value});
+		document.dispatchEvent(new Event('visibilitychange'));
+	}, hidden);
+	await hide(true);
+	await page.clock.fastForward(6 * 3600000);
+	assert.deepEqual(await night(), [true, true, false]);
+	await hide(false);
+	assert.deepEqual(await night(), [false, false, true]);
+	assert.equal(await page.locator('.status .clock__time').textContent(), '06:00');
+	await page.close();
+}
+
 (async () => {
 	const browser = await chromium.launch({channel: 'chrome'});
 	try {
 		await benchmark(browser);
 		for (const glass of [false, true]) await exercise(browser, glass);
+		await carousel(browser);
+		await calendar(browser);
 		const setup = await open(browser, dist, {onboarded: false});
 		await setup.getByText('Get started', {exact: true}).click();
 		await setup.getByText('English', {exact: true}).waitFor();
 		assert.deepEqual(errors, []);
-		console.log('Navigation, controls, wallpaper selection and setup passed.');
+		console.log('Navigation, controls, wallpaper selection, clock, theme and setup passed.');
 	} finally {
 		await browser.close();
 	}
