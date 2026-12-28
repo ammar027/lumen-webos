@@ -54,7 +54,7 @@ for path, pairs in {
         ('i % 7 === 0 || i % 7 === 6', '(monday ? i % 7 >= 5 : i % 7 === 0 || i % 7 === 6)'),
         ('{FACE_NAMES[name]} · ◀ ▶ face · ▲ ▼ colour · OK exit', "{tr(FACE_NAMES[name])} · {tr('◀ ▶ face · ▲ ▼ colour · OK exit')}")
     ],
-    'src/components/Clock.tsx': [('{getClockMode}', '{getClockMode, langLocale}'), ('toLocaleDateString(undefined,', 'toLocaleDateString(langLocale(),')],
+    'src/components/Clock.tsx': [("import {timeParts}", "import {langLocale} from '../lib/i18n';\nimport {timeParts}"), ('toLocaleDateString(undefined,', 'toLocaleDateString(langLocale(),')],
     'src/components/ClockPreview.tsx': [("import {useEffect", "import {langLocale} from '../lib/i18n';\nimport {useEffect"), ('toLocaleDateString(undefined,', 'toLocaleDateString(langLocale(),')],
     'src/components/Row.tsx': [("import {LAYOUT}", "import {t as tr} from '../lib/i18n';\nimport {LAYOUT}"), ("emptyText || 'Nothing here yet'", "tr(emptyText || 'Nothing here yet')")],
     'src/components/Header.tsx': [("import {greeting}", "import {t as tr} from '../lib/i18n';\nimport {greeting}"), ('{greeting(now)}', '{tr(greeting(now))}')],
